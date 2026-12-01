@@ -1263,6 +1263,30 @@ function handleSession(command) {
 function handle(command) {
   if (scenario.startsWith("session") && handleSession(command)) return;
   switch (command.type) {
+    case "get_commands":
+      respond(command, {
+        commands: [
+          {
+            name: "todo",
+            description: "Show or edit the todo list",
+            source: "extension",
+            syntax: "slash",
+          },
+          {
+            name: "keybindings",
+            description: "Open your keybindings.json",
+            source: "extension",
+            syntax: "slash",
+          },
+          {
+            name: "skill:ulw-plan",
+            description: "Planning consultant",
+            source: "skill",
+            syntax: "dollar",
+          },
+        ],
+      });
+      return;
     case "set_client_info":
       clientInfo = command;
       respond(command, { accepted: true });

@@ -58,6 +58,7 @@ import {
 import { OmoModelCatalogProtocolError } from "./omo-model-catalog.js";
 import { OmoProtocolError, assertCompatible, parseOmoProtocolInfo } from "./omo-protocol.js";
 import { OMO_SESSION_CAPABILITIES, OmoHarnessSession } from "./omo-session.js";
+import { omoBuiltInCommandCatalog } from "./omo-session-commands.js";
 import {
   OmoRpcClosedError,
   OmoRpcCommandTimeoutError,
@@ -148,6 +149,8 @@ function startupGuidance(detail: string): string {
 
 export class OmoAdapter implements HarnessAdapter {
   readonly harnessId: HarnessId = omoHarnessId;
+  readonly commandCatalog = omoBuiltInCommandCatalog;
+  readonly liveCommandCatalog = true;
   readonly #command: string | undefined;
   readonly #environment: NodeJS.ProcessEnv;
   readonly #resolveExecutable: NonNullable<OmoAdapterOptions["resolveExecutable"]>;

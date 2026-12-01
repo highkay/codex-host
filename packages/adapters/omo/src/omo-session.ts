@@ -127,6 +127,9 @@ import { readFile, unlink } from "node:fs/promises";
 import {
   HarnessOutputChannel,
   type HarnessError,
+  type HarnessCommandAccepted,
+  type HarnessCommandInvocation,
+  type HarnessCommandCapability,
   type HarnessOutput,
   type HarnessResult,
   type HarnessSession,
@@ -172,6 +175,7 @@ import {
   nativeCheckpointRefSchema,
   nativeTurnRefSchema,
   type HarnessId,
+  type HarnessCommandCatalog,
   type HostInteractionId,
   type HostItemId,
   type HostTurnId,
@@ -201,6 +205,12 @@ import {
   type OmoInteractionPlan,
 } from "./omo-interactions.js";
 import type { OmoEventFrame } from "./omo-protocol.js";
+import {
+  omoBuiltInCommandCatalog,
+  omoDynamicCommandPrompt,
+  omoLiveCommandCatalog,
+  parseOmoNativeCommands,
+} from "./omo-session-commands.js";
 import {
   OmoRpcClosedError,
   OmoRpcCommandTimeoutError,
@@ -736,6 +746,7 @@ class HarnessSessionFault extends Error {
 export class OmoHarnessSession implements HarnessSession {
   readonly harnessId: HarnessId = omoHarnessId;
   readonly capabilities: HarnessSessionCapabilities;
+  readonly commands: HarnessCommandCapability;
   readonly initialState: HarnessSessionState;
   readonly outputs: AsyncIterable<HarnessOutput>;
   readonly #channel = new HarnessOutputChannel<HarnessOutput>();
@@ -781,6 +792,7 @@ export class OmoHarnessSession implements HarnessSession {
   #resolveSteerCleanup: (() => void) | null = null;
   /** Latest `session_lifecycle` observation from the ordered event stream. */
   #lifecycle: OmoLifecycleObservation | null = null;
+  #liveCommands: HarnessCommandCatalog = omoBuiltInCommandCatalog;
 
   get initialUsage(): HostUsage | null {
     return this.#usage;
@@ -816,6 +828,10 @@ export class OmoHarnessSession implements HarnessSession {
       },
     });
     this.outputs = this.#channel.outputs;
+    this.commands = {
+      list: async () => ({ ok: true, value: await this.#refreshLiveCommands() }),
+      execute: (command) => this.#executeHarnessCommand(command),
+    };
     this.#pump = this.#runEventPump();
     this.#cancelOrphanDialogs();
     this.#adoptLifecycleState();
@@ -958,6 +974,65 @@ export class OmoHarnessSession implements HarnessSession {
       this.#closePromise = this.#close().finally(() => this.#onClosed?.(this));
     }
     return this.#closePromise;
+  }
+
+  /** Built-ins plus the running Session's commands; an unreachable engine keeps the last known catalog. */
+  async #refreshLiveCommands(): Promise<HarnessCommandCatalog> {
+    if (this.#phase === "open") {
+      try {
+        const response = await this.#rpc.send(
+          "get_commands",
+          {},
+          {
+            timeoutMs: this.#commandTimeoutMs,
+          },
+        );
+        this.#liveCommands = omoLiveCommandCatalog(
+          omoBuiltInCommandCatalog,
+          parseOmoNativeCommands(response),
+        );
+      } catch {
+        // Keep the last known catalog.
+      }
+    }
+    return this.#liveCommands;
+  }
+
+  async #executeHarnessCommand(
+    command: HarnessCommandInvocation,
+  ): Promise<HarnessResult<HarnessCommandAccepted>> {
+    const argumentText = command.arguments?.text;
+    let dynamicPrompt = omoDynamicCommandPrompt(
+      this.#liveCommands,
+      command.commandId,
+      typeof argumentText === "string" ? argumentText : undefined,
+    );
+    if (dynamicPrompt === null) {
+      // The catalog may be stale; refresh once before rejecting.
+      await this.#refreshLiveCommands();
+      dynamicPrompt = omoDynamicCommandPrompt(
+        this.#liveCommands,
+        command.commandId,
+        typeof argumentText === "string" ? argumentText : undefined,
+      );
+    }
+    if (dynamicPrompt === null) {
+      return {
+        ok: false,
+        error: {
+          code: "unsupported",
+          message: `OmO does not expose Harness command '${command.commandId}'`,
+          retryable: false,
+        },
+      };
+    }
+    // OmO expands extension, prompt-template and skill commands from prompt text.
+    const started = await this.execute({
+      type: "turn.start",
+      turnId: command.turnId,
+      input: [{ type: "text", text: dynamicPrompt }],
+    });
+    return started.ok ? { ok: true, value: { turnId: command.turnId } } : started;
   }
 
   // ------------------------------------------------------------------ selection

@@ -39,6 +39,7 @@ OmO 插件把 oh-my-openagent 的官方 CLI 作为预装的 `omo` Harness 运行
 | 会话用量 | 支持 | `get_session_stats` 锚点 + assistant message usage 增量；数字不确定时为 null，costUnknown 时不含造费用 |
 | 接收委派 | 支持 | spec-delegation 验收矩阵 a-i 全过 + 一次真实委派回合；`input.environment` 直达子进程 |
 | 连接页 | 支持 | 展示元数据、三平台安装指引、版本检查；更新渠道未在真机验证，`canUpdate:false` 只给 `manualUpdateUrl` |
+| 用户 slash 命令 | 支持 | 会话启动后目录来自 `get_commands`（5.1.90 实测 87 条：51 extension `/xxx` + 36 skill `$skill:xxx`）；执行 = 命令文本作为普通 prompt 发送（官方模型：命令即模板工作流）；TUI 专属命令（tui/keybindings/help 等）与宿主已拥有面（sessions/model/mcp/goal 等，共享排除集）不出现在目录 |
 | 原生 Subagent / 向下委派 / 请求级计量 / 会话导入 / 全局统计 / 账号额度 / 首次安装 | 首版不支持 | 原生依据与声明见 `CAPABILITIES.md` B6/B11/B14/B16/C4/C6/C7/C8，不伪造空实现 |
 
 ## 安装
@@ -68,6 +69,8 @@ bun add -g omo-ai                                 # 任意平台，Node.js 24+
 ## 已知边界
 
 以下边界逐条映射自 `CAPABILITIES.md` 的「受限与已知缺口」，全部有实测出处：
+
+- **关键词触发不经适配器**：`ulw` / `ultrawork` / `ulw loop` / `ulw plan` / `ulw research` / `mass ulw`（及 mulw/ulw mass/meth 变体）是引擎内建的 prompt 内容检测（官方 keywords.md：整词、大小写/连字符不敏感、代码块/引文/否定语豁免），把关键词写进消息发送即触发，无需命令目录；关闭开关在 `omo.jsonc` 的 `keyword_detector.disabled_keywords`。命令目录里的 `$skill:ulw-plan` 等是同一能力的显式入口。
 
 - **classic 双开**：classic 模式不执行 `session_held` 守卫。实测是正面漂移——活进程持有者会被引擎拒绝（`Not opened: This session is open in another process (pid ...)`，exit 76 映射为 retryable `processExited`）。残余风险只剩并发打开的竞态窗口与 stale holder（进程已死、登记未清）路径，后者未实测；适配器不做 session-holders 目录硬拒。
 - **POSIX 未验证**：本机为 Windows（win32 x64），macOS/Linux 上的进程组关闭、信号路径与真实二进制链路未实测，只按参照实现记录。

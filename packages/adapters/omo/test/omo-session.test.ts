@@ -1161,3 +1161,86 @@ describe("OmO Session eval shell routing", () => {
     expect(items.some((item) => item.item.type === "toolExecution")).toBe(false);
   });
 });
+
+describe("OmO Session slash commands", () => {
+  it("lists the engine's live commands without the TUI-only entries", async () => {
+    const fixture = await createSessionFixture("session", { FAKE_OMO_TURN_SCRIPT: "full" });
+    try {
+      const result = await fixture.session.commands?.list();
+      expect(result?.ok).toBe(true);
+      if (!result?.ok) throw new Error("expected the command list to succeed");
+      const names = result.value.commands.map((command) => command.label);
+      expect(names).toContain("todo");
+      expect(names).toContain("skill:ulw-plan");
+      expect(names).not.toContain("keybindings");
+      const todo = result.value.commands.find((command) => command.label === "todo");
+      expect(todo?.id).toBe("omo.slash.todo");
+      expect(todo?.invocation).toBe("/todo");
+    } finally {
+      await fixture.closeAll();
+    }
+  });
+
+  it("executes an extension command by sending its slash text as a prompt Turn", async () => {
+    const fixture = await createSessionFixture("session", { FAKE_OMO_TURN_SCRIPT: "full" });
+    try {
+      const plain = await fixture.session.execute({
+        type: "turn.start",
+        turnId: hostTurnIdSchema.parse("turn-plain"),
+        input: [{ type: "text", text: "hi" }],
+      });
+      console.log("PLAIN TURN:", plain.ok ? "ok" : JSON.stringify(plain.error));
+      await collectTurn(fixture.queue, "turn-plain");
+      const list = await fixture.session.commands?.list();
+      const catalog = list?.ok ? list.value : null;
+      expect(catalog).not.toBeNull();
+      const accepted = await fixture.session.commands?.execute({
+        commandId: "omo.slash.todo",
+        turnId: hostTurnIdSchema.parse("turn-cmd"),
+        arguments: { text: "edit" },
+      });
+      expect(accepted?.ok).toBe(true);
+      const events = await collectTurn(fixture.queue, "turn-cmd");
+      expect(events.terminal.type).toBe("turn.completed");
+      expect((await fixture.probe()).prompts.at(-1)?.message).toBe("/todo edit");
+    } finally {
+      await fixture.closeAll();
+    }
+  });
+
+  it("executes a skill command with the engine's dollar syntax", async () => {
+    const fixture = await createSessionFixture("session", { FAKE_OMO_TURN_SCRIPT: "full" });
+    try {
+      const accepted = await fixture.session.commands?.execute({
+        commandId: "omo.slash.skill:ulw-plan",
+        turnId: hostTurnIdSchema.parse("turn-skill"),
+        arguments: { text: "fix the flaky test" },
+      });
+      expect(accepted?.ok).toBe(true);
+      const events = await collectTurn(fixture.queue, "turn-skill");
+      expect(events.terminal.type).toBe("turn.completed");
+      expect((await fixture.probe()).prompts.at(-1)?.message).toBe(
+        "$skill:ulw-plan fix the flaky test",
+      );
+    } finally {
+      await fixture.closeAll();
+    }
+  });
+
+  it("rejects an unknown command id without starting a Turn", async () => {
+    const fixture = await createSessionFixture("session", { FAKE_OMO_TURN_SCRIPT: "full" });
+    try {
+      const accepted = await fixture.session.commands?.execute({
+        commandId: "omo.slash.nope",
+        turnId: hostTurnIdSchema.parse("turn-nope"),
+      });
+      expect(accepted?.ok).toBe(false);
+      if (accepted && !accepted.ok) {
+        expect(accepted.error.code).toBe("unsupported");
+      }
+      expect((await fixture.probe()).prompts).toEqual([]);
+    } finally {
+      await fixture.closeAll();
+    }
+  });
+});
